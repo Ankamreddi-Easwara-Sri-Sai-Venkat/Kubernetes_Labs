@@ -1,0 +1,113 @@
+# EXPERIMENT 6 — WRITE, RECONCILE AND DEPLOY THE WEBSITE OPERATOR
+# Environment: Ubuntu on WSL2, Docker Desktop, kind cluster "klu"
+# Project: ~/website-operator
+# Run commands individually and verify each result.
+# Do not run this file from Windows Command Prompt; use Ubuntu/WSL.
+
+# STEP 0 — Start and check the environment
+# Start Docker Desktop in Windows and wait until Docker Engine is running.
+cd ~/website-operator
+kubectl config use-context kind-klu
+kubectl get nodes
+kubectl get websites
+
+# STEP 1 — Copy the updated controller supplied for Experiment 6
+# Confirm that the file exists at the path below before copying.
+ls -l /mnt/c/Users/easwa/Downloads/website_controller.go
+cp /mnt/c/Users/easwa/Downloads/website_controller.go internal/controller/website_controller.go
+head -5 internal/controller/website_controller.go
+
+# STEP 2 — Generate RBAC and manifests
+make manifests
+
+# STEP 3 — Run the operator locally (Terminal 1; leave running)
+make run
+
+# STEP 4 — Inspect child resources (Terminal 2)
+# Open another Ubuntu terminal.
+cd ~/website-operator
+kubectl get website,configmap,deployment,service,pods
+kubectl get deployment home -o jsonpath='{.metadata.ownerReferences}'; echo
+
+# STEP 5 — Test the website (Terminal 3 for port-forward)
+# Start port-forward and leave it running:
+kubectl port-forward svc/home 8080:80
+
+# In another terminal, request the website:
+curl http://localhost:8080
+
+# Update the Website message:
+kubectl patch website home --type=merge -p '{"spec":{"message":"Exams start Monday"}}'
+kubectl get configmap home-html -o jsonpath='{.data.index\.html}'; echo
+
+# Allow the controller/pod to update, then check the website again:
+sleep 60
+curl http://localhost:8080
+
+# Stop port-forward with Ctrl+C in its terminal.
+
+# STEP 6 — Prove reconciliation and self-healing (local operator still running)
+# A. Increase desired replicas to 3:
+kubectl patch website home --type=merge -p '{"spec":{"replicas":3}}'
+kubectl get pods -l app.kubernetes.io/instance=home
+
+# B. Delete the child Deployment; the operator should recreate it:
+kubectl delete deployment home
+sleep 5
+kubectl get deployment home
+
+# C. Manually scale the Deployment to 1; the operator should restore 3:
+kubectl scale deployment home --replicas=1
+sleep 5
+kubectl get deployment home
+
+# D. Delete the Website; owner-reference garbage collection removes its children:
+kubectl delete website home
+sleep 5
+kubectl get configmap,deployment,service
+
+# STEP 7 — Build the operator image (stop "make run" with Ctrl+C first)
+make docker-build IMG=website-operator:v0.1
+docker images website-operator
+kind load docker-image website-operator:v0.1 --name klu
+kubectl get nodes
+kubectl config current-context
+
+# STEP 8 — Deploy the operator inside Kubernetes
+make deploy IMG=website-operator:v0.1
+kubectl -n website-operator-system get pods
+kubectl -n website-operator-system get deployments
+
+# STEP 9 — Recreate the Website resource and verify reconciliation
+kubectl apply -f config/samples/web_v1alpha1_website.yaml
+kubectl get website,configmap,deployment,service,pods
+kubectl -n website-operator-system logs deploy/website-operator-controller-manager --tail=15
+kubectl get website home
+kubectl get deployment home
+
+# STEP 10 — Verify RBAC permissions
+SA=system:serviceaccount:website-operator-system:website-operator-controller-manager
+kubectl auth can-i create deployments --as=$SA -A
+kubectl auth can-i delete nodes --as=$SA
+
+# Expected RBAC results:
+#   create deployments: yes
+#   delete nodes: no
+
+# STEP 11 — Clean up the Experiment 6 resources
+kubectl delete website home
+make undeploy
+
+# STEP 12 — Verify cleanup and preserve the existing lab deployment
+kubectl get namespaces
+kubectl get crd websites.web.klu.edu
+kubectl get deployments -A
+kubectl get deployment web-2601050119
+
+# Expected final state:
+#   website-operator-system namespace: removed
+#   websites.web.klu.edu CRD: NotFound
+#   website-operator controller: removed
+#   web-2601050119 deployment: remains 3/3 Ready
+#
+# Keep ~/website-operator for the next experiment.

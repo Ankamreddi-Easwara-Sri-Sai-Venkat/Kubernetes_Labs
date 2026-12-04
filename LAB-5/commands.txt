@@ -1,0 +1,56 @@
+# EXPERIMENT 5 — WEBSITE CRD AND BASIC CONTROLLER
+# Environment: Ubuntu on WSL2, Docker Desktop, kind cluster "klu"
+# Project: ~/website-operator
+# Run commands individually and verify each result.
+# This is a reference command list, not an unattended script.
+
+# 1. Open the project and select the Kubernetes context
+cd ~/website-operator
+kubectl config use-context kind-klu
+kubectl get nodes
+
+# 2. Create the Website API and controller scaffold
+# The project was already initialized before this experiment.
+kubebuilder create api --group web --version v1alpha1 --kind Website --resource --controller
+
+# 3. Edit the API type file and controller file as required by the lab manual
+# Files:
+#   api/v1alpha1/website_types.go
+#   internal/controller/website_controller.go
+# Add the Website spec fields, validation/default markers, and basic reconcile logic
+# described in the Experiment 5 lab record. Save the files before continuing.
+
+# 4. Generate manifests and DeepCopy code
+make manifests
+make generate
+
+# 5. Install the Website CRD into the cluster
+make install
+
+# 6. Check that the CRD is registered
+kubectl get crd websites.web.klu.edu
+kubectl api-resources --api-group=web.klu.edu
+
+# 7. Create/check the sample Website resource
+kubectl apply -f config/samples/web_v1alpha1_website.yaml
+kubectl get websites
+kubectl get website home
+kubectl describe website home
+
+# 8. Run the controller locally (keep this command running in Terminal 1)
+make run
+
+# 9. In a second terminal, inspect the Website and controller logs
+cd ~/website-operator
+kubectl get website home
+kubectl describe website home
+
+# 10. Stop the local controller when the experiment's checks are complete
+# Press Ctrl+C in the terminal running "make run".
+
+# Experiment 5 observation:
+# The basic controller logged reconciliation. It did not yet create the
+# ConfigMap, Deployment, or Service; those were implemented in Experiment 6.
+#
+# Preserve the project directory. Experiment 5's final state retained the
+# Website CRD and the "home" Website resource for the next experiment.
