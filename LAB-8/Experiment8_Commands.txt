@@ -1,0 +1,138 @@
+EXPERIMENT 8 – COMMANDS LIST
+============================
+
+WINDOW 1: STARTING CHECKS
+-------------------------
+cd ~/website-operator
+kubectl config use-context kind-klu
+head -2 internal/controller/website_controller.go
+ls internal/controller
+
+
+STEP 1: COPY TEST AND METRIC FILES
+----------------------------------
+cp /mnt/c/Users/easwa/Downloads/website_controller_test.go internal/controller/website_controller_test.go
+cp /mnt/c/Users/easwa/Downloads/metrics.go internal/controller/metrics.go
+ls internal/controller
+grep -n "CRDDirectoryPaths" internal/controller/suite_test.go
+grep -n "By(" internal/controller/website_controller_test.go
+
+
+STEP 2: RUN TESTS WITH ENVTEST
+------------------------------
+make test
+ls bin/k8s/*/
+
+# Break the test on purpose (this test should fail).
+sed -i 's/ContainSubstring("Hello KLU")/ContainSubstring("Hello KL University")/' internal/controller/website_controller_test.go
+make test
+
+# Fix the test again (this test should pass).
+sed -i 's/ContainSubstring("Hello KL University")/ContainSubstring("Hello KLU")/' internal/controller/website_controller_test.go
+make test
+
+
+STEP 3: ADD AND READ A CUSTOM METRIC
+------------------------------------
+# Add the metric increment to Reconcile.
+sed -i '/meta.SetStatusCondition(&site.Status.Conditions, cond)/a\
+websiteAvailability.WithLabelValues(string(cond.Status)).Inc()' internal/controller/website_controller.go
+
+# Check the metric code.
+grep -n "websiteAvailability" internal/controller/*.go
+
+# Test after changing code.
+make test
+
+# Install CRD and start the operator with metrics enabled (Window 1).
+make install
+go run ./cmd/main.go --metrics-bind-address=:8080 --metrics-secure=false
+
+# Leave Window 1 running. Open Window 2:
+cd ~/website-operator
+
+# Create Website and wait until Available.
+kubectl apply -f config/samples/web_v1alpha1_website.yaml
+kubectl wait website/home --for=condition=Available --timeout=120s
+
+# Read custom metric.
+curl -s localhost:8080/metrics | grep website_reconcile
+
+# Read built-in reconcile counter.
+curl -s localhost:8080/metrics | grep 'controller_runtime_reconcile_total{controller="website"'
+
+# Read work queue depth.
+curl -s localhost:8080/metrics | grep 'workqueue_depth{controller="website"'
+
+# Delete Website while operator is running.
+kubectl delete website home
+
+# Stop the operator in Window 1 with Ctrl+C.
+
+
+STEP 4: PACKAGE THE OPERATOR AS install.yaml
+---------------------------------------------
+# Window 1: Build the operator image.
+make docker-build IMG=website-operator:v0.2
+
+# Load image into kind.
+kind load docker-image website-operator:v0.2 --name klu
+
+# Build the installer file.
+make build-installer IMG=website-operator:v0.2
+
+# Check the kinds inside the installer.
+grep "^kind:" dist/install.yaml | sort | uniq -c
+
+# Window 2: Install the operator.
+kubectl apply -f dist/install.yaml
+
+# Check the operator Pod.
+kubectl -n website-operator-system get pods
+
+# Test the installed operator.
+kubectl apply -f config/samples/web_v1alpha1_website.yaml
+kubectl wait website/home --for=condition=Available --timeout=120s
+
+# Delete Website first, then uninstall.
+kubectl delete website home
+kubectl delete -f dist/install.yaml
+
+
+STEP 5: PACKAGE THE OPERATOR AS A HELM CHART
+--------------------------------------------
+# Window 1: Install Helm (only if it is not already installed).
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+helm version
+
+# Generate the Helm chart.
+kubebuilder edit --plugins=helm/v2-alpha
+
+# Check chart files.
+ls dist/chart
+
+# Check the image value.
+grep -n -A3 "image:" dist/chart/values.yaml
+
+# Window 2: Install the Helm release.
+helm install website ./dist/chart --namespace website-operator-system --create-namespace
+
+# Check Helm release and operator Pod.
+helm list -n website-operator-system
+kubectl -n website-operator-system get pods
+
+# Test the Helm-installed operator.
+kubectl apply -f config/samples/web_v1alpha1_website.yaml
+kubectl wait website/home --for=condition=Available --timeout=120s
+
+
+STEP 6: CLEANUP
+---------------
+# Delete Website while the operator is still running.
+kubectl delete website home
+
+# Uninstall the Helm release.
+helm uninstall website -n website-operator-system
+
+
+END OF EXPERIMENT 8

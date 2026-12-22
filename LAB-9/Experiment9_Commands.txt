@@ -1,0 +1,191 @@
+EXPERIMENT 9 – COMMANDS
+======================
+
+A. START AND CHECK THE PROJECT
+------------------------------
+cd ~/website-operator
+kubectl config use-context kind-klu
+kubectl get websites -A
+
+
+B. UPDATE THE WEEK 5 API TYPES
+------------------------------
+# Copy the Week 5 website_types.go file from Downloads.
+cp /mnt/c/Users/easwa/Downloads/website_types.go api/v1alpha1/website_types.go
+
+# Check the file.
+head -3 api/v1alpha1/website_types.go
+grep -n "XValidation" api/v1alpha1/website_types.go
+
+# Generate code and install the CRD.
+make manifests generate
+make install
+
+
+C. CHECK THE GENERATED CRD
+--------------------------
+grep -n -A3 x-kubernetes-validations config/crd/bases/web.klu.edu_websites.yaml
+grep -E "shortNames|categories|maxLength|specReplicasPath|- dev|- prod|- ws|- klu" config/crd/bases/web.klu.edu_websites.yaml
+
+
+D. START THE OPERATOR
+---------------------
+# Terminal Window 1:
+cd ~/website-operator
+make run
+
+# Leave this terminal running.
+# Open Terminal Window 2 for the remaining commands:
+cd ~/website-operator
+
+
+E. TEST WEBSITE VALIDATION
+--------------------------
+
+# Row 1: Create a Website without environment or replicas.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row1}
+spec: {message: "Welcome"}
+EOF
+
+# Check the default environment. Expected: dev.
+kubectl get website row1 -o jsonpath='{.spec.environment}'; echo
+
+# Row 2: Replicas 9 should be rejected.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row2}
+spec: {message: "Hello", replicas: 9}
+EOF
+
+# Row 3: A message longer than 200 characters should be rejected.
+MSG=$(printf 'x%.0s' $(seq 1 201))
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row3}
+spec: {message: "$MSG"}
+EOF
+
+# Row 4: An invalid environment should be rejected.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row4}
+spec: {message: "Hello", environment: test}
+EOF
+
+# Row 5: Production without replicas should be rejected.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row5}
+spec: {message: "Hello", environment: prod}
+EOF
+
+# Row 6: Production with 1 replica should be rejected.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row6}
+spec: {message: "Hi", environment: prod, replicas: 1}
+EOF
+
+# Row 7: Production with 2 replicas should be accepted.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata: {name: row7}
+spec: {message: "Exams", environment: prod, replicas: 2}
+EOF
+
+# Row 8: Changing row1 environment from dev to prod should be rejected.
+kubectl patch websites row1 --type=merge -p '{"spec":{"environment":"prod","replicas":2}}'
+
+# Check the remaining Websites. Expected: row1 and row7.
+kubectl get websites
+
+
+F. TEST THE SCALE SUBRESOURCE
+-----------------------------
+# Scale row1 to 3 replicas. Expected: success.
+kubectl scale ws row1 --replicas=3
+
+# Check row1.
+kubectl get ws row1
+
+# Scaling to 9 should be rejected (maximum is 5).
+kubectl scale ws row1 --replicas=9
+
+# Scaling production row7 to 1 should be rejected (production needs at least 2).
+kubectl scale ws row7 --replicas=1
+
+
+G. CHECK SHORT NAME, CATEGORY AND API INFORMATION
+--------------------------------------------------
+kubectl get ws
+kubectl get klu
+kubectl api-resources --api-group=web.klu.edu
+kubectl explain website.spec.environment
+
+
+H. ADD THE EXTRA CEL VALIDATION FOR SCRIPT TEXT
+-----------------------------------------------
+# Open the API types file.
+nano api/v1alpha1/website_types.go
+
+# Find the Message field and add this marker immediately ABOVE
+# the +kubebuilder:validation:MinLength=1 marker:
+# +kubebuilder:validation:XValidation:rule="!self.lowerAscii().contains('<script')",message="scripts are not allowed"
+
+# Save with Ctrl+O, press Enter, then exit with Ctrl+X.
+
+# Verify that the script validation marker is present.
+grep -n "XValidation" api/v1alpha1/website_types.go
+
+# If the first line accidentally becomes ./*, fix it with:
+sed -i '1s|^\./\*|/*|' api/v1alpha1/website_types.go
+
+# Generate and install the updated CRD.
+make manifests
+make install
+
+# Check that the generated CRD contains the validation.
+grep -n -B2 -A2 "scripts are not allowed" config/crd/bases/web.klu.edu_websites.yaml
+
+# A message containing SCRIPT should be rejected.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata:
+  name: script-test
+spec:
+  message: "<SCRIPT>alert(1)</SCRIPT>"
+EOF
+
+# A normal message should be accepted.
+kubectl apply -f - <<EOF
+apiVersion: web.klu.edu/v1alpha1
+kind: Website
+metadata:
+  name: normal-test
+spec:
+  message: "Results on Friday"
+EOF
+
+
+I. CLEANUP
+----------
+# Delete all Website resources.
+kubectl delete ws --all
+
+# Confirm that no Website resources remain.
+kubectl get ws
+
+# In Terminal Window 1, stop make run with Ctrl+C.
+
+
+END OF EXPERIMENT 9

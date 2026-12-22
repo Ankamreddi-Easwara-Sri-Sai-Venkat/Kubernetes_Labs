@@ -1,0 +1,35 @@
+# 1. Check Websites
+kubectl get websites -A
+
+# 2. Check Website status
+kubectl get websites
+
+# 3. Wait until Website is Available
+kubectl wait website/home --for=condition=Available
+
+# 4. Display Website URL
+kubectl get website home -o jsonpath='{.status.url}'
+
+# 5. Check Website status details
+kubectl get website home -o yaml
+
+# 6. Check RBAC permissions
+grep "websites/" config/rbac/role.yaml
+
+# 7. Patch Website
+kubectl patch website home --type=merge -p '{"spec":{"replicas":4}}'
+
+# 8. Delete Website without waiting
+kubectl delete website home --wait=false
+
+# 9. Check Website deletion status
+kubectl get website home
+
+# 10. Start the operator
+make run
+
+# 11. Check Websites again
+kubectl get websites -A
+
+# 12. Final cleanup
+kubectl delete websites --all
